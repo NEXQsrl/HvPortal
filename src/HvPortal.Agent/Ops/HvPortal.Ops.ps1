@@ -184,7 +184,65 @@ function ConvertTo-GroupInfo($g) {
     }
 }
 
+# Protocol 14. Boot entries of a VM in firmware order. Generation 2: the entries of Get-VMFirmware (a drive, a network
+# adapter, or a boot loader file an operating system registered); generation 1: the fixed devices of Get-VMBios.
+# Each entry has a key made of its type and of the device it points to (letters, digits, ':' and '#'): SetVmConfig gets
+# the keys back in the wanted order. 'source' is the Hyper-V object to hand to Set-VMFirmware / Set-VMBios; it never
+# leaves this script.
+function Get-BootEntries($vm) {
+    $list = New-Object System.Collections.ArrayList
+    if ($vm.Generation -ne 2) {
+        foreach ($d in @((Get-VMBios -VM $vm).StartupOrder)) {
+            [void]$list.Add(@{ key = (("$d") -replace '[^A-Za-z0-9]', ''); type = "$d"; description = $null; device = $null; path = $null; source = $d })
+        }
+        return $list
+    }
+    $seen = @{}
+    foreach ($b in @((Get-VMFirmware -VM $vm).BootOrder)) {
+        $bootType = "$($b.BootType)"
+        $dev = $b.Device
+        $kind = ''
+        if ($null -ne $dev) { $kind = $dev.GetType().Name }
+        $type = 'Other'; $id = 'None'; $device = $null; $path = $null
+        if ($kind -eq 'HardDiskDrive' -or $kind -eq 'DvdDrive') {
+            $id = '{0}:{1}:{2}' -f $dev.ControllerType, [int]$dev.ControllerNumber, [int]$dev.ControllerLocation
+            $device = '{0} {1}:{2}' -f $dev.ControllerType, [int]$dev.ControllerNumber, [int]$dev.ControllerLocation
+            $path = $dev.Path
+            $type = 'HardDisk'
+            if ($kind -eq 'DvdDrive') { $type = 'Dvd' }
+        } elseif ($kind -eq 'VMNetworkAdapter') {
+            $id = "$($dev.Id)" -replace '[^A-Za-z0-9]', ''
+            if ($id.Length -gt 32) { $id = $id.Substring($id.Length - 32) }
+            $device = $dev.Name
+            $path = $dev.SwitchName
+            $type = 'Network'
+        }
+        if ($bootType -eq 'File') { $type = 'File' }
+        $key = ("${bootType}:${type}:$id") -replace '[^A-Za-z0-9:]', ''
+        # Two entries on the same device (two boot loaders of one disk) get a number after the first one.
+        $n = [int]$seen[$key] + 1
+        $seen[$key] = $n
+        if ($n -gt 1) { $key = "$key#$n" }
+        [void]$list.Add(@{ key = $key; type = $type; description = "$($b.Description)"; device = $device; path = $path; source = $b })
+    }
+    return $list
+}
+
+# The hard disk drive of a VM at a controller position, read again from Hyper-V (never a stale object).
+function Get-DriveAt([string]$vmId, [string]$controllerType, [int]$number, [int]$location) {
+    $drive = Get-VMHardDiskDrive -VM (Get-VmById $vmId) |
+        Where-Object { "$($_.ControllerType)" -eq $controllerType -and [int]$_.ControllerNumber -eq $number -and [int]$_.ControllerLocation -eq $location } |
+        Select-Object -First 1
+    if (-not $drive) { throw "No disk at $controllerType ${number}:$location of the VM." }
+    return $drive
+}
+
 function Get-Config($vm) {
+    # Protocol 14: $null when the boot order cannot be read (the portal then shows it as not available).
+    $boot = $null
+    try {
+        $boot = @(Get-BootEntries $vm | ForEach-Object { @{ key = $_.key; type = $_.type; description = $_.description; device = $_.device; path = $_.path } })
+    } catch { $boot = $null }
     $mem = Get-VMMemory -VM $vm
     $cpu = Get-VMProcessor -VM $vm
     $sbEnabled = $null; $sbTemplate = $null; $tpm = $null
@@ -214,7 +272,7 @@ function Get-Config($vm) {
         memoryMinimumBytes = [int64]$mem.Minimum; memoryMaximumBytes = [int64]$mem.Maximum; memoryBuffer = [int]$mem.Buffer; memoryPriority = [int]$mem.Priority
         automaticStartAction = "$($vm.AutomaticStartAction)"; automaticStartDelay = [int]$vm.AutomaticStartDelay; automaticStopAction = "$($vm.AutomaticStopAction)"
         checkpointType = "$($vm.CheckpointType)"; secureBootEnabled = $sbEnabled; secureBootTemplate = $sbTemplate; tpmEnabled = $tpm
-        dvdDrives = $dvds; networkAdapters = $nics; hardDisks = $disks
+        dvdDrives = $dvds; networkAdapters = $nics; hardDisks = $disks; bootOrder = $boot
     }
 }
 
@@ -411,6 +469,25 @@ try {
                 [void]$applied.Add('firmware')
             }
 
+            if ($null -ne $a.bootOrder) {
+                # Protocol 14: only a new order of the entries the VM has now. Nothing is added or removed: a list that
+                # does not name exactly the current entries (the VM changed meanwhile) is refused.
+                $entries = @(Get-BootEntries $vm)
+                $wanted = @(@($a.bootOrder) | ForEach-Object { [string]$_ })
+                $byKey = @{}
+                foreach ($e in $entries) { $byKey[$e.key] = $e }
+                $used = @{}
+                $same = ($wanted.Count -eq $entries.Count)
+                foreach ($k in $wanted) {
+                    if (-not $byKey.ContainsKey($k) -or $used.ContainsKey($k)) { $same = $false }
+                    $used[$k] = $true
+                }
+                if (-not $same) { throw 'boot_order_changed: The boot entries of the VM are not the ones this order was made for (a disk, a DVD drive or a network adapter was added or removed meanwhile). Reload the settings and set the order again.' }
+                $ordered = @($wanted | ForEach-Object { $byKey[$_].source })
+                if ($vm.Generation -eq 2) { Set-VMFirmware -VM $vm -BootOrder $ordered } else { Set-VMBios -VM $vm -StartupOrder $ordered }
+                [void]$applied.Add('bootOrder')
+            }
+
             if ($null -ne $a.dvdIsoPath) {
                 $iso = [string]$a.dvdIsoPath
                 Test-IsoPath $iso $a.isoRoots
@@ -498,6 +575,123 @@ try {
 
             if ($a.newName) { Rename-VM -VM $vm -NewName ([string]$a.newName); [void]$applied.Add('rename') }
             Write-Response $true (Get-Config (Get-VmById $a.vmId)) $null $applied
+        }
+
+        'RenameVm' {
+            # Protocol 14. Rename a VM and, when asked, the virtual disk files that carry its old name, in place (same
+            # folder). Hyper-V names configuration and state files after the id of the VM, so only disk files have the
+            # name in them; the folder of the VM keeps its name (a VM is moved to another folder with MoveVmStorage).
+            # Nothing is touched before every check passed; a failure half way puts back the files already renamed and
+            # the name of the VM.
+            $vm = Get-VmById $a.vmId
+            $old = [string]$vm.Name
+            $new = [string]$a.newName
+            if ($new -ceq $old) { throw 'The VM already has this name.' }
+            if (Get-VM -Name $new -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $vm.Id } | Select-Object -First 1) {
+                throw "vm_name_exists: A VM named '$new' already exists on this host."
+            }
+            $plan = New-Object System.Collections.ArrayList
+            $kept = New-Object System.Collections.ArrayList
+            if ([bool]$a.renameFiles) {
+                if ("$($vm.State)" -ne 'Off') { throw "invalid_state: The VM must be off to rename its disk files (it is $($vm.State)). Turn it off, or rename only the VM." }
+                if (Get-VMSnapshot -VM $vm -ErrorAction SilentlyContinue | Select-Object -First 1) {
+                    throw 'vm_has_checkpoints: The VM has checkpoints, whose files depend on the names of the disks. Delete the checkpoints first, or rename only the VM.'
+                }
+                if ([bool](Get-Opt $vm 'IsClustered')) {
+                    throw 'vm_clustered: The VM is a role of a failover cluster: the portal does not rename its disk files. Rename only the VM.'
+                }
+                $replication = "$(Get-Opt $vm 'ReplicationState')"
+                if ($replication -and $replication -ne 'Disabled') {
+                    throw "vm_replicated: Hyper-V Replica is enabled for the VM ($replication): renaming its disk files would break the replication. Rename only the VM."
+                }
+                $newSafe = Get-SafeName $new
+                # The old name as it is, or as the portal writes it in file names (Get-SafeName); the longer one first.
+                $prefixes = @(@($old, (Get-SafeName $old)) | Select-Object -Unique | Sort-Object -Property Length -Descending)
+                $candidates = New-Object System.Collections.ArrayList
+                foreach ($drive in @(Get-VMHardDiskDrive -VM $vm)) {
+                    $p = [string]$drive.Path
+                    if (-not $p) { continue }
+                    $ext = [IO.Path]::GetExtension($p)
+                    $base = [IO.Path]::GetFileNameWithoutExtension($p)
+                    $rest = $null
+                    foreach ($prefix in $prefixes) {
+                        if (-not $base.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)) { continue }
+                        $tail = $base.Substring($prefix.Length)
+                        # "web" is the name in web.vhdx and web_2.vhdx, not in webserver.vhdx.
+                        if ($tail.Length -eq 0 -or -not [char]::IsLetterOrDigit($tail[0])) { $rest = $tail; break }
+                    }
+                    if ($null -eq $rest) { [void]$kept.Add("$p (the name of the VM is not in the file name)"); continue }
+                    if ($ext -ine '.vhdx' -and $ext -ine '.vhd') { [void]$kept.Add("$p (not a .vhdx or .vhd file)"); continue }
+                    if ($p.StartsWith('\\')) { [void]$kept.Add("$p (on a network share)"); continue }
+                    $dest = Join-Path (Split-Path -Path $p -Parent) ($newSafe + $rest + $ext)
+                    if ($dest -ieq $p) { [void]$kept.Add("$p (the file name does not change)"); continue }
+                    [void]$candidates.Add(@{ from = $p; to = $dest
+                        controllerType = "$($drive.ControllerType)"; number = [int]$drive.ControllerNumber; location = [int]$drive.ControllerLocation })
+                }
+                if ($candidates.Count -gt 0) {
+                    # Files another VM uses, attached or as the parent of one of its differencing disks; and the parents
+                    # of this VM's own differencing disks (the child records the path of its parent).
+                    $inUse = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+                    foreach ($other in @(Get-VM)) {
+                        foreach ($d in @(Get-VMHardDiskDrive -VM $other | Where-Object { $_.Path })) {
+                            $q = [string]$d.Path
+                            if ($other.Id -eq $vm.Id) { $q = [string](Get-VHD -Path $q -ErrorAction SilentlyContinue).ParentPath }
+                            for ($i = 0; $q -and $i -lt 64; $i++) {
+                                [void]$inUse.Add($q)
+                                $q = [string](Get-VHD -Path $q -ErrorAction SilentlyContinue).ParentPath
+                            }
+                        }
+                    }
+                    $targets = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+                    foreach ($c in $candidates) {
+                        if ($inUse.Contains($c.from)) { [void]$kept.Add("$($c.from) (used by another VM or by a differencing disk)"); continue }
+                        $item = Get-Item -LiteralPath $c.from -Force -ErrorAction SilentlyContinue
+                        if (-not $item -or $item.PSIsContainer) { [void]$kept.Add("$($c.from) (file not found)"); continue }
+                        try {
+                            Assert-StorageFolder (Split-Path -Path $c.from -Parent) 'The folder of the disk'
+                            Assert-NoReparsePoint $item
+                        } catch { [void]$kept.Add("$($c.from) (outside the folders the portal may use, or reached through a link)"); continue }
+                        if (Test-Path -LiteralPath $c.to) { throw "file_exists: $($c.to) already exists: nothing was renamed. Choose another name, or rename only the VM." }
+                        if (-not $targets.Add($c.to)) { throw "file_exists: Two disks of the VM would get the same name ($($c.to)): nothing was renamed. Rename only the VM." }
+                        [void]$plan.Add($c)
+                    }
+                }
+            }
+
+            Rename-VM -VM $vm -NewName $new
+            [void]$applied.Add('renamed')
+            $done = New-Object System.Collections.ArrayList
+            $renamed = New-Object System.Collections.ArrayList
+            try {
+                foreach ($step in $plan) {
+                    Rename-Item -LiteralPath $step.from -NewName (Split-Path -Path $step.to -Leaf) -ErrorAction Stop
+                    $state = @{ step = $step; attached = $false }
+                    [void]$done.Add($state)
+                    Set-VMHardDiskDrive -VMHardDiskDrive (Get-DriveAt $a.vmId $step.controllerType $step.number $step.location) -Path $step.to -ErrorAction Stop
+                    $state.attached = $true
+                    [void]$renamed.Add(@{ from = $step.from; to = $step.to })
+                    [void]$applied.Add("file:$(Split-Path -Path $step.to -Leaf)")
+                }
+            } catch {
+                $failure = $_.Exception.Message
+                $problems = New-Object System.Collections.ArrayList
+                for ($i = $done.Count - 1; $i -ge 0; $i--) {
+                    $state = $done[$i]
+                    try {
+                        Rename-Item -LiteralPath $state.step.to -NewName (Split-Path -Path $state.step.from -Leaf) -ErrorAction Stop
+                        if ($state.attached) {
+                            Set-VMHardDiskDrive -VMHardDiskDrive (Get-DriveAt $a.vmId $state.step.controllerType $state.step.number $state.step.location) -Path $state.step.from -ErrorAction Stop
+                        }
+                    } catch { [void]$problems.Add("$($state.step.to): $($_.Exception.Message)") }
+                }
+                try { Rename-VM -VM (Get-VmById $a.vmId) -NewName $old } catch { [void]$problems.Add("name of the VM: $($_.Exception.Message)") }
+                if ($problems.Count -gt 0) {
+                    throw "Renaming the disk files failed ($failure) and not everything could be put back: $($problems -join '; '). Check the name and the disks of the VM before starting it."
+                }
+                $applied.Clear()
+                throw "Renaming the disk files failed; the VM and its files have their previous names again. $failure"
+            }
+            Write-Response $true @{ name = $new; previousName = $old; renamed = @($renamed); kept = @($kept) } $null $applied
         }
 
         'NewVm' {

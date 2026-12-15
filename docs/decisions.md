@@ -102,6 +102,67 @@ Format: context → decision → consequences. Status of all records: **accepted
   `<meta property="csp-nonce">`, and the UI passes it to those components (`get-nonce`, Radix `nonce` props).
   `script-src` stays `'self'` with no nonce. `index.html` is never served as a static file.
 
+## ADR-052 Boot order in the VM settings; rename of a VM with its disk files (agent protocol 14, 0.9.7)
+- **Context**: the settings of a VM had no boot order (it was set only by the creation wizard, "ISO first"), and the
+  name could be changed only as one more field of the settings, which left every disk file with the old name: after a
+  rename nobody could tell from the folder which VM `web01.vhdx` belonged to.
+- **Decision — boot order**:
+  - Read with the configuration (`Get-Config`): Generation 2 from `Get-VMFirmware().BootOrder`, Generation 1 from
+    `Get-VMBios().StartupOrder`. Each entry gets a **key** built from what Hyper-V returned (`<BootType>:<kind>:<device
+    address or adapter id>`, `#2`... when two entries are alike; on Generation 1 the device name: `CD`, `IDE`,
+    `LegacyNetworkAdapter`, `Floppy`) plus kind, description and, for disks and DVDs, controller and file. A read that
+    fails gives no list (`null`): the page says the order could not be read, it does not show an invented one.
+  - Written as a field of the existing `SetVmConfig` (`VmConfigChange.BootOrder`, the keys in the new order), so it
+    is a normal `vm.config/Update` job with `vm.config.compute`. The script reads the entries again and accepts only
+    an **exact permutation** of them: a missing, unknown or repeated key fails with `boot_order_changed` and nothing is
+    changed (a device added or removed since the page was opened). It then passes to `Set-VMFirmware -BootOrder` /
+    `Set-VMBios -StartupOrder` the very objects Hyper-V returned, reordered: the agent never builds a boot entry, and
+    no path or device name from the request reaches Hyper-V.
+  - **Only with the VM off** (gateway 409 `requires_off`, UI buttons disabled with the reason). Hyper-V may accept it
+    on a running Generation 2 VM; that is not verified, and the new order is used at the next start anyway.
+- **Decision — rename**:
+  - New operation `RenameVm {vmId, newName, renameFiles}`, job `vm.config/Rename`, `POST /vms/{id}/rename`. Permission
+    `vm.config.compute`; with the files also `vm.config.storage`. A name another VM of the host already has is
+    refused (gateway from its records, script from `Get-VM`): two VMs with one name is legal for Hyper-V and a trap for
+    people. In *Settings* the name is now read-only with a *Rename…* button (agents before 0.9.7 keep the old field).
+  - **Only the name** works in any state (`Rename-VM`).
+  - **With the files** the VM must be **off** (not saved, not paused), have **no checkpoints** (their `.avhdx` files
+    record the path of their parent), not be a **cluster role** and not be **replicated**; the dialog says so before
+    asking and the checkbox is disabled otherwise, the gateway and the script refuse on their own. Renamed: the
+    attached `.vhdx` / `.vhd` files whose name **starts with the old name** — as it is, or as the portal writes it in
+    file names (`Get-SafeName`) — followed by nothing or by a character that is not a letter or digit (`web` is in
+    `web.vhdx` and `web_2026.vhdx`, not in `webserver.vhdx`). The new file name is the new name in that same form plus
+    the rest, in the **same folder**. Left as they are, each with its reason in the job message: files without the
+    name, files on a share, pass-through disks and `.vhds`, files another VM uses or that are the parent of a
+    differencing disk, files outside the storage folders of the host (ADR-034) or reached through a link, missing
+    files.
+  - Every check runs **before** anything is touched; an existing file with the new name stops the operation
+    (`file_exists`). Then `Rename-VM`, then per file `Rename-Item` and `Set-VMHardDiskDrive -Path` on the drive at the
+    same controller position. A failure half way renames back what was renamed, attaches it again and restores the
+    name; the job fails and says whether everything was put back.
+  - **Not renamed**: the folder of the VM (Hyper-V has no rename of it; the supported way is a storage move,
+    *Move…*, to a folder with the new name) and the configuration and state files, which Hyper-V names after the id
+    of the VM. The dialog says both.
+  - After the job the gateway updates the name in its records at once and tells the pages; restore points keep the
+    name the VM had when they were taken.
+  - Protocol **14**: `RenameVm` and a `SetVmConfig` carrying `bootOrder` are never sent to an older agent (501
+    `agent_outdated`; an older script would ignore the field and report success).
+- **Consequences**: a rename with files is a few renames in one folder, quick and without copying, but it is not
+  atomic for Windows: between the rename of a file and its re-attachment a crash of the host would leave the VM with
+  a disk path that no longer exists (the file is in the same folder under the new name; attach it by hand). Software
+  outside the portal that refers to the disk files by path (backup products, scripts) has to be told. **Not verified
+  on a real host** (no Hyper-V rights here): the shape of the boot entries of real VMs (type names, a network entry,
+  an entry left by a removed device), that Hyper-V accepts the reordered objects, the Generation 1 order, the rename
+  with files end to end and the start of the VM afterwards, NTFS rights of the agent account on disks created by
+  other tools (V97-V101). Verified here: the real script in Windows PowerShell 5.1 with stand-ins for the Hyper-V
+  cmdlets on real files (`OpsScriptRunTests`), and the gateway with the test double.
+- **Alternatives**: renaming the folder of the VM too (refused: configuration, checkpoints and smart paging paths all
+  point into it; only a storage move changes them safely); copying the disks to new names (slow, needs twice the
+  space, and it is what *Move…* already does); renaming files of a running VM by saving it first (refused: an
+  unexpected stop is not what "rename" means; the user turns it off, the dialog says why); free editing of boot
+  entries, e.g. adding a PXE entry (refused for now: only reordering what Hyper-V lists needs no new input to
+  validate); allowing the boot order on running VMs (later, once verified on a host).
+
 ## ADR-051 The installers do not depend on starting Windows tools (0.9.6)
 - **Context**: on a real host (first report, 2026-11-25) the agent setup of 0.9.5 stopped with `Program 'sc.exe' failed
   to run: Access is denied` at the first `sc.exe` of `Register-HvPortalService`. The session was elevated, `sc.exe` was

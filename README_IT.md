@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <img alt="Versione 0.9.6 anteprima" src="https://img.shields.io/badge/versione-0.9.6%20anteprima-2563eb">
+  <img alt="Versione 0.9.7 anteprima" src="https://img.shields.io/badge/versione-0.9.7%20anteprima-2563eb">
   <img alt="Hyper-V su Windows Server" src="https://img.shields.io/badge/Hyper--V-Windows%20Server-0f766e">
   <img alt="Self-hosted" src="https://img.shields.io/badge/self--hosted-on%20premises-475569">
   <img alt="Nessuna telemetria" src="https://img.shields.io/badge/telemetria-nessuna-16a34a">
@@ -141,6 +141,11 @@ necessario. HvPortal dà a Hyper-V quello che gli amministratori VMware hanno co
 - **Impostazioni**: CPU, memoria statica o dinamica, firmware, dischi nuovi ed espansi, DVD/ISO dalla libreria
   dell'host, schede di rete, nome e note. Ciò che Hyper-V non può cambiare su una VM accesa viene rifiutato, con il
   motivo.
+- **Ordine di avvio** (0.9.7): nelle impostazioni, l'elenco dei dispositivi da cui la VM prova ad avviarsi, da
+  riordinare a VM spenta (generazione 1 e 2).
+- **Rinomina** (0.9.7): cambia il nome della VM e, su richiesta e a VM spenta, anche i file dei dischi che portano il
+  vecchio nome, ricollegandoli. La cartella della VM non viene rinominata; con checkpoint, in cluster o con Hyper-V
+  Replica si rinomina solo la VM.
 - **Checkpoint**, **template** (una copia dei dischi di una VM preparata; le nuove VM hanno nome e risorse proprie) e
   **spostamenti** (live migration su un altro host, con o senza storage, oppure spostamento dello storage sullo stesso
   host).
@@ -286,7 +291,7 @@ Approfondimenti: [architettura](docs/architecture.md), [decisioni di progetto](d
 
 ## Stato del progetto
 
-HvPortal 0.9.6 è un'**anteprima**. Ha un'ampia suite di test automatici; le operazioni che richiedono un host Hyper-V
+HvPortal 0.9.7 è un'**anteprima**. Ha un'ampia suite di test automatici; le operazioni che richiedono un host Hyper-V
 reale sono provate contro un sostituto di prova dell'agent, e le verifiche ancora da fare su host reali sono elencate
 nel [piano di test sugli host reali](docs/verification/real-host-test-plan.md). Comincia in laboratorio o su host non
 critici, e non esporre il portale né la porta degli agent su Internet. HvPortal non ha ancora avuto una revisione di

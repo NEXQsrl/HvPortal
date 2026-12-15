@@ -21,7 +21,7 @@
 </p>
 
 <p align="center">
-  <img alt="Version 0.9.6 preview" src="https://img.shields.io/badge/version-0.9.6%20preview-2563eb">
+  <img alt="Version 0.9.7 preview" src="https://img.shields.io/badge/version-0.9.7%20preview-2563eb">
   <img alt="Hyper-V on Windows Server" src="https://img.shields.io/badge/Hyper--V-Windows%20Server-0f766e">
   <img alt="Self-hosted" src="https://img.shields.io/badge/self--hosted-on%20premises-475569">
   <img alt="No telemetry" src="https://img.shields.io/badge/telemetry-none-16a34a">
@@ -133,6 +133,11 @@ you what VMware administrators get from vCenter, for Hyper-V:
   location chosen in a folder browser.
 - **Settings**: CPU, static or dynamic memory, firmware, new and expanded disks, DVD/ISO from the host's library,
   network adapters, name and notes. What Hyper-V cannot change on a running VM is refused, with the reason.
+- **Boot order** (0.9.7): in the settings, the list of the devices the VM tries to start from, reordered while the VM
+  is off (generation 1 and 2).
+- **Rename** (0.9.7): changes the name of the VM and, on request and with the VM off, also the disk files that carry
+  the old name, attaching them again. The folder of the VM is not renamed; with checkpoints, in a cluster or with
+  Hyper-V Replica only the VM is renamed.
 - **Checkpoints**, **templates** (a copy of the disks of a prepared VM; new VMs get their own name and resources) and
   **moves** (live migration to another host, with or without storage, or a storage move on the same host).
 - **Delete** a VM keeping its disks, or also deleting its disk files, never touching files used by other VMs.
@@ -271,7 +276,7 @@ More: [architecture](docs/architecture.md), [design decisions](docs/decisions.md
 
 ## Project status
 
-HvPortal 0.9.6 is a **preview**. It has a large automated test suite; the operations that need a real Hyper-V host are
+HvPortal 0.9.7 is a **preview**. It has a large automated test suite; the operations that need a real Hyper-V host are
 tested against a test double of the agent, and the checks still to run on real hosts are listed in the
 [real-host test plan](docs/verification/real-host-test-plan.md). Start in a lab or on non-critical hosts, and do not
 expose the portal or the agent port to the Internet. HvPortal has not had an independent security review yet.

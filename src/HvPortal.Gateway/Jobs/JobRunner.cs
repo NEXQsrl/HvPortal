@@ -254,6 +254,10 @@ public sealed partial class JobRunner : BackgroundService
                 return OperationValidation.Validate(rd) is null ? HvOperations.ToElement(rd) : null;
             case HvOperation.SetVmResourceMetering when vm is not null && HvOperations.FromElement<VmMeteringChange>(args) is { } mc:
                 return HvOperations.ToElement(mc with { VmId = vm.HyperVId });
+            // Protocol 14: the VM id is the one of the portal's record now; the name is validated again.
+            case HvOperation.RenameVm when vm is not null && HvOperations.FromElement<RenameVmRequest>(args) is { } rename:
+                var renameNow = rename with { VmId = vm.HyperVId };
+                return OperationValidation.Validate(renameNow) is null ? HvOperations.ToElement(renameNow) : null;
             // Protocol 11: node names were stamped from the portal's records just before (StampProtocol11Async).
             case HvOperation.SetClusterNodeMaintenance when HvOperations.FromElement<ClusterNodeMaintenanceRequest>(args) is { } maintenance:
                 return OperationValidation.Validate(maintenance) is null ? HvOperations.ToElement(maintenance) : null;
@@ -551,6 +555,7 @@ public sealed partial class JobRunner : BackgroundService
             {
                 (status, code, message) = await ApplyProtocol9ResultAsync(db, doneOp, job, parameters, vm, hostId, status, code, result.Operation, message);
                 message = await ApplyProtocol11ResultAsync(db, doneOp, parameters, vm, status, result.Operation, message);
+                message = await ApplyRenameResultAsync(db, doneOp, vm, hostId, status, result.Operation, message);
             }
             if (status == JobStatus.Succeeded && job.Type == JobService.MeteringJobType && vm is not null)
             {

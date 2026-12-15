@@ -114,6 +114,12 @@ public enum HvOperation
     /// refused for Hyper-V files (ProtectedHostFiles). In-process in the agent.
     /// </summary>
     DeletePath,
+    /// <summary>
+    /// Protocol 14. Rename a VM (RenameVmRequest): Rename-VM and, when asked, the virtual disk files that carry the old
+    /// name, in place (same folder), each attached again to the same controller position. The files are renamed only
+    /// while the VM is off and has no checkpoints; a failure half way puts files and name back.
+    /// </summary>
+    RenameVm,
 }
 
 /// <summary>
@@ -209,9 +215,62 @@ public sealed record VmConfigChange
     public Guid? AddNetworkAdapterNetworkId { get; init; }
     public NewDiskSpec? NewDisk { get; init; }
     public ExpandDiskSpec? ExpandDisk { get; init; }
+    /// <summary>
+    /// Protocol 14. New boot order: the keys of <see cref="VmConfig.BootOrder"/>, every one of them exactly once, in the
+    /// wanted order. Nothing is added or removed: the agent refuses a list that does not name exactly the entries the VM
+    /// has when the change runs. The VM must be off. Older agents would ignore it, so the gateway never sends it to them.
+    /// </summary>
+    public IReadOnlyList<string>? BootOrder { get; init; }
     /// <summary>Allowed ISO library roots (from the host settings); the agent refuses ISO paths outside them.</summary>
     public IReadOnlyList<string> IsoRoots { get; init; } = [];
 }
+
+/// <summary>
+/// Protocol 14. <see cref="RenameFiles"/>: also rename the virtual disk files whose name starts with the old VM name
+/// (the VM must be off, without checkpoints, not a cluster role and not replicated).
+/// </summary>
+public sealed record RenameVmRequest
+{
+    public Guid VmId { get; init; }
+    public required string NewName { get; init; }
+    public bool RenameFiles { get; init; }
+}
+
+public sealed record RenamedFile(string From, string To);
+
+/// <summary>What RenameVm did. <see cref="Kept"/>: disk files left with their name, each with the reason.</summary>
+public sealed record RenameVmResult
+{
+    public string? Name { get; init; }
+    public string? PreviousName { get; init; }
+    public IReadOnlyList<RenamedFile> Renamed { get; init; } = [];
+    public IReadOnlyList<string> Kept { get; init; } = [];
+}
+
+/// <summary>Types of <see cref="VmBootEntry"/>.</summary>
+public static class BootEntryTypes
+{
+    // Generation 2 (UEFI firmware): one entry per device, plus the boot loaders operating systems register.
+    public const string HardDisk = "HardDisk";
+    public const string Dvd = "Dvd";
+    public const string Network = "Network";
+    /// <summary>A boot loader file on a disk (for example "Windows Boot Manager").</summary>
+    public const string File = "File";
+    public const string Other = "Other";
+    // Generation 1 (BIOS): the four fixed devices of Get-VMBios.
+    public const string Cd = "CD";
+    public const string Ide = "IDE";
+    public const string LegacyNetworkAdapter = "LegacyNetworkAdapter";
+    public const string Floppy = "Floppy";
+}
+
+/// <summary>
+/// Protocol 14. One entry of the boot order of a VM. <see cref="Key"/> identifies it in <see cref="VmConfigChange.BootOrder"/>
+/// (type and device, made by the agent). <see cref="Description"/>: text of the firmware (generation 2).
+/// <see cref="Device"/>: controller position ("SCSI 0:1") or name of the network adapter. <see cref="Path"/>: disk or
+/// ISO file, or the virtual switch of the adapter.
+/// </summary>
+public sealed record VmBootEntry(string Key, string Type, string? Description, string? Device, string? Path);
 
 public sealed record NewVmRequest
 {
@@ -428,6 +487,8 @@ public sealed record VmConfig
     public IReadOnlyList<VmDvdDrive> DvdDrives { get; init; } = [];
     public IReadOnlyList<VmNetworkAdapterConfig> NetworkAdapters { get; init; } = [];
     public IReadOnlyList<VmHardDisk> HardDisks { get; init; } = [];
+    /// <summary>Protocol 14. Boot entries in firmware order; null = not read (older agent, or the host could not tell).</summary>
+    public IReadOnlyList<VmBootEntry>? BootOrder { get; init; }
 }
 
 public sealed record VmDvdDrive(string? ControllerType, int ControllerNumber, int ControllerLocation, string? Path);

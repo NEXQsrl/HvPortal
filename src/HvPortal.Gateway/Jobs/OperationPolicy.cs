@@ -29,7 +29,7 @@ public static partial class OperationPolicy
                       || c.DynamicMemoryEnabled is not null || c.MemoryMinimumMb is not null || c.MemoryMaximumMb is not null
                       || c.MemoryBuffer is not null || c.MemoryPriority is not null || c.AutomaticStartAction is not null
                       || c.AutomaticStartDelaySeconds is not null || c.AutomaticStopAction is not null || c.CheckpointType is not null
-                      || c.SecureBootEnabled is not null || c.SecureBootTemplate is not null;
+                      || c.SecureBootEnabled is not null || c.SecureBootTemplate is not null || c.BootOrder is not null;
         var storage = c.DvdIsoPath is not null || c.NewDisk is not null || c.ExpandDisk is not null;
         var network = c.NetworkAdapterChanges is { Count: > 0 } || c.AddNetworkAdapterSwitch is not null;
         // The Hyper-V notes are the VM's annotation (the portal has no description of its own): inventory.annotate.

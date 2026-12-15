@@ -283,6 +283,9 @@ public sealed class FakeAgentDispatcher : IAgentDispatcher
         return ms.ToArray();
     }
 
+    /// <summary>Boot entries every simulated VM reports, in firmware order (keys as the agent makes them).</summary>
+    public List<string> BootKeys { get; set; } = ["File:File:SCSI:0:0", "Drive:HardDisk:SCSI:0:0", "Network:Network:NIC1"];
+
     /// <summary>Optional override for typed Hyper-V operations.</summary>
     public Func<Guid, AgentCommand, HvOperationOutcome>? OperationHandler { get; set; }
 
@@ -310,9 +313,45 @@ public sealed class FakeAgentDispatcher : IAgentDispatcher
                     secureBootTemplate = "MicrosoftWindows", tpmEnabled = false, dvdDrives = Array.Empty<object>(),
                     networkAdapters = new[] { new { id = "Microsoft:NIC1", name = "Network Adapter", switchName = "vSwitch", vlanId = 0 } },
                     hardDisks = new[] { new { controllerType = "SCSI", controllerNumber = 0, controllerLocation = 0, path = @"D:\VMs\disk.vhdx" } },
+                    bootOrder = BootKeys.Select(k => new VmBootEntry(k, k.Split(':')[1], "EFI " + k.Split(':')[1], "SCSI 0:0", null)).ToArray(),
                 });
             case HvOperation.SetVmConfig:
+                // Like the real agent: a boot order is accepted only when it names exactly the entries of the VM.
+                if (HvOperations.FromElement<VmConfigChange>(command.OperationArgs) is { BootOrder: { } order })
+                {
+                    if (order.Count != BootKeys.Count || order.Except(BootKeys).Any())
+                    {
+                        return new HvOperationOutcome { Ok = false, Error = "boot_order_changed: The boot entries of the VM are not the ones this order was made for." };
+                    }
+                    BootKeys = [.. order];
+                    return Ok(new { applied = true }, "bootOrder");
+                }
                 return Ok(new { applied = true }, "processor");
+            case HvOperation.RenameVm:
+                var rename = HvOperations.FromElement<RenameVmRequest>(command.OperationArgs)!;
+                if (OperationValidation.Validate(rename) is { } badName)
+                {
+                    return new HvOperationOutcome { Ok = false, Error = "Rejected by agent validation: " + badName };
+                }
+                if (!_vms.TryGetValue(rename.VmId, out var renamedVm) || renamedVm.HostId != hostId)
+                {
+                    return new HvOperationOutcome { Ok = false, Error = "VM not found on this host." };
+                }
+                if (_vms.Any(kv => kv.Key != rename.VmId && kv.Value.HostId == hostId && string.Equals(kv.Value.Name, rename.NewName, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return new HvOperationOutcome { Ok = false, Error = $"vm_name_exists: A VM named '{rename.NewName}' already exists on this host." };
+                }
+                if (rename.RenameFiles && renamedVm.State != VmPowerState.Off)
+                {
+                    return new HvOperationOutcome { Ok = false, Error = $"invalid_state: The VM must be off to rename its disk files (it is {renamedVm.State})." };
+                }
+                _vms[rename.VmId] = renamedVm with { Name = rename.NewName };
+                return Ok(new RenameVmResult
+                {
+                    Name = rename.NewName, PreviousName = renamedVm.Name,
+                    Renamed = rename.RenameFiles ? [new RenamedFile($@"D:\VMs\{renamedVm.Name}.vhdx", $@"D:\VMs\{rename.NewName}.vhdx")] : [],
+                    Kept = rename.RenameFiles ? [@"D:\VMs\data.vhdx (the name of the VM is not in the file name)"] : [],
+                }, rename.RenameFiles ? ["renamed", "file:" + rename.NewName + ".vhdx"] : ["renamed"]);
             case HvOperation.NewVm:
                 var req = HvOperations.FromElement<NewVmRequest>(command.OperationArgs)!;
                 if (OperationValidation.Validate(req) is { } invalidVm)

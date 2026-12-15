@@ -205,6 +205,8 @@ export interface Vm {
   canForget: boolean;
   canConsole: boolean;
   canConfigure: boolean;
+  /** vm.config.compute on the VM and agent 0.9.7+ on its host: "Rename…" (with the disk files when the VM is off). */
+  canRename?: boolean;
   canCheckpoint: boolean;
   /** May create a template from this VM (templates.manage on its host, agent 0.6.0+). */
   canTemplate: boolean;

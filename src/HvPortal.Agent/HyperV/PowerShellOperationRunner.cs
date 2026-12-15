@@ -534,6 +534,9 @@ public sealed class PowerShellOperationRunner
                     return HvOperations.FromElement<VmMeteringChange>(args) is { } mc && mc.VmId != Guid.Empty ? null : "invalid_vm";
                 case HvOperation.ResetVmResourceMetering:
                     return HvOperations.FromElement<VmRef>(args) is { } rr && rr.VmId != Guid.Empty ? null : "invalid_vm";
+                // Protocol 14: the script checks the real VM (state, checkpoints, cluster, the files and who else uses them).
+                case HvOperation.RenameVm:
+                    return HvOperations.FromElement<RenameVmRequest>(args) is { } rename ? OperationValidation.Validate(rename) : "invalid_arguments";
                 case HvOperation.GetVmConfig or HvOperation.RemoveVmWithDisks:
                     return HvOperations.FromElement<VmRef>(args) is { VmId: var id } && id != Guid.Empty ? null : "invalid_vm";
                 case HvOperation.SetVmConfig:

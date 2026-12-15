@@ -26,14 +26,19 @@ public static class VmOperationsEndpoints
     public sealed record CreateVmRequest(NewVmRequest Vm, Guid? GroupId, string? IdempotencyKey);
     public sealed record CreateSwitchRequest(string? Name, string? Type, string? NetAdapterName, bool AllowManagementOs, string? Notes, Guid? GroupId, string? IdempotencyKey);
     public sealed record DeleteSwitchRequest(string? SwitchId, string? Name, string? ConfirmName, string? IdempotencyKey);
+    public sealed record RenameVmBody(string? NewName, bool RenameFiles, string? IdempotencyKey);
 
-    private static readonly string[] RequiresOffFields = ["processorCount", "dynamicMemoryEnabled", "secureBoot", "automaticStopAction"];
+    /// <summary>Agent protocol of the boot order and of the rename of a VM (0.9.7).</summary>
+    public const int RenameProtocol = 14;
+
+    private static readonly string[] RequiresOffFields = ["processorCount", "dynamicMemoryEnabled", "secureBoot", "automaticStopAction", "bootOrder"];
 
     public static void Map(WebApplication app)
     {
         var vms = app.MapGroup("/api/v1/vms").WithTags("Virtual machines");
         vms.MapGet("/{id:guid}/config", GetConfigAsync);
         vms.MapMethods("/{id:guid}/config", ["PATCH"], UpdateConfigAsync);
+        vms.MapPost("/{id:guid}/rename", RenameAsync);
         vms.MapGet("/{id:guid}/checkpoints", ListCheckpointsAsync);
         vms.MapPost("/{id:guid}/checkpoints", CreateCheckpointAsync);
         vms.MapPost("/{id:guid}/checkpoints/{checkpointId:guid}/apply", ApplyCheckpointAsync);
@@ -171,6 +176,8 @@ public static class VmOperationsEndpoints
             networks = await db.PortalNetworks.AsNoTracking().Where(n => n.HostId == host.Id).OrderBy(n => n.Name)
                 .Select(n => new { n.Id, n.Name, n.SwitchName, n.VlanId }).ToListAsync(http.RequestAborted),
             vlanOnAdd = agents.ProtocolVersionOf(host.Id) >= 9,
+            // Agent 0.9.7+: the boot order is read and can be changed; the VM is renamed with its disk files.
+            bootOrder = agents.ProtocolVersionOf(host.Id) >= RenameProtocol,
             isoLibrary = OperationPolicy.IsoRoots(host),
             options = new
             {
@@ -211,6 +218,10 @@ public static class VmOperationsEndpoints
         if (change.AddNetworkAdapterVlanId is not null && agents.IsConnected(host.Id) && agents.ProtocolVersionOf(host.Id) < 9)
         {
             return ApiSupport.Error(StatusCodes.Status501NotImplemented, "agent_outdated", "Adding an adapter on a network with a VLAN needs agent 0.7.0 or later on this host. Update the agent.");
+        }
+        if (change.BootOrder is not null && agents.IsConnected(host.Id) && agents.ProtocolVersionOf(host.Id) < RenameProtocol)
+        {
+            return ApiSupport.Error(StatusCodes.Status501NotImplemented, "agent_outdated", "Changing the boot order needs agent 0.9.7 or later on this host. Update the agent.");
         }
         var permissions = OperationPolicy.PermissionsFor(change);
         if (permissions.Count == 0)
@@ -273,12 +284,90 @@ public static class VmOperationsEndpoints
             change.ProcessorWeight, change.MemoryStartupMb, change.DynamicMemoryEnabled, change.MemoryMinimumMb, change.MemoryMaximumMb,
             change.MemoryBuffer, change.MemoryPriority, change.AutomaticStartAction, change.AutomaticStartDelaySeconds, change.AutomaticStopAction,
             change.CheckpointType, change.SecureBootEnabled, change.SecureBootTemplate, change.DvdIsoPath, change.NetworkAdapterChanges,
-            change.AddNetworkAdapterSwitch, change.NewDisk, change.ExpandDisk,
+            change.AddNetworkAdapterSwitch, change.NewDisk, change.ExpandDisk, change.BootOrder,
         };
         var timeout = change.NewDisk is { Fixed: true } nd ? Math.Min(1800, 300 + nd.SizeGb * 2) : change.ExpandDisk is not null ? 900 : 300;
         return await QueueAsync(http, jobs, new JobService.OperationJobSpec(JobService.ConfigJobType, "Update", ScopeType.Vm, vm.Id, vm.Name, vm.HostId,
             permissions[0], new JobService.OperationParameters(HvOperations.ToElement(change), Permissions: permissions), timeout,
             $"Configuration change requested on {vm.Name}"), key, "vm.config.update.request", summary);
+    }
+
+    // ------------------------------------------------------------------ rename (protocol 14)
+
+    /// <summary>
+    /// Rename a VM. With <c>renameFiles</c> the agent also renames the virtual disk files that carry the old name: the VM
+    /// must be off (checked here on fresh inventory and again by the agent, with checkpoints, cluster and replica).
+    /// </summary>
+    private static async Task<IResult> RenameAsync(Guid id, RenameVmBody req, HttpContext http, PortalDbContext db, AccessEvaluator access,
+        JobService jobs, IAgentDispatcher agents, TimeProvider time)
+    {
+        var vm = await ReadableVmAsync(id, http, db, access);
+        if (vm is null)
+        {
+            return ApiSupport.NotFound();
+        }
+        const string action = "vm.rename.request";
+        if (await http.GuardAsync(Permissions.VmConfigCompute, ResourceRef.Vm(id), action) is { } denied)
+        {
+            return denied;
+        }
+        // The disk files are storage of the VM: renaming them needs the permission that attaches and grows its disks.
+        if (req.RenameFiles && await http.GuardAsync(Permissions.VmConfigStorage, ResourceRef.Vm(id), action) is { } deniedFiles)
+        {
+            return deniedFiles;
+        }
+        var spec = new RenameVmRequest { VmId = vm.HyperVId, NewName = req.NewName?.Trim() ?? "", RenameFiles = req.RenameFiles };
+        if (OperationValidation.Validate(spec) is { } invalid)
+        {
+            return ApiSupport.BadRequest(invalid, "1-100 characters: letters, digits, space . _ ( ) -, starting with a letter or a digit.");
+        }
+        if (string.Equals(spec.NewName, vm.Name, StringComparison.Ordinal))
+        {
+            return ApiSupport.BadRequest("same_name", "The VM already has this name.");
+        }
+        if (vm.IsMissing)
+        {
+            return ApiSupport.Conflict("vm_missing", "The VM is not present in the latest inventory.");
+        }
+        if (agents.IsConnected(vm.HostId) && agents.ProtocolVersionOf(vm.HostId) < RenameProtocol)
+        {
+            return ApiSupport.Error(StatusCodes.Status501NotImplemented, "agent_outdated", "Renaming a VM needs agent 0.9.7 or later on its host. Update the agent.");
+        }
+        // Hyper-V accepts two VMs with the same name; the portal does not create them (the agent checks the host again).
+        var wanted = spec.NewName.ToUpperInvariant();
+        var taken = await db.VirtualMachines.AsNoTracking().Where(v => v.HostId == vm.HostId && v.Id != vm.Id && !v.IsMissing)
+            .Select(v => v.Name).ToListAsync(http.RequestAborted);
+        if (taken.Any(n => n.ToUpperInvariant() == wanted))
+        {
+            return ApiSupport.Conflict("vm_name_exists", $"A VM named '{spec.NewName}' already exists on this host.");
+        }
+        if (spec.RenameFiles)
+        {
+            if (vm.IsClustered == true)
+            {
+                return ApiSupport.Conflict("vm_clustered", "The VM is a role of a failover cluster: the portal does not rename its disk files. Rename only the VM.");
+            }
+            var host = await db.Hosts.AsNoTracking().FirstAsync(h => h.Id == vm.HostId, http.RequestAborted);
+            if (IsFresh(host, agents, time) && vm.PowerState != VmPowerState.Off)
+            {
+                return Results.Problem(statusCode: StatusCodes.Status409Conflict, title: "requires_off",
+                    detail: "Turn off the VM to rename its disk files, or rename only the VM.",
+                    extensions: new Dictionary<string, object?> { ["code"] = "requires_off", ["fields"] = new[] { "renameFiles" } });
+            }
+            if (vm.CheckpointCount > 0)
+            {
+                return ApiSupport.Conflict("vm_has_checkpoints", "The VM has checkpoints, whose files depend on the names of the disks. Delete the checkpoints first, or rename only the VM.");
+            }
+        }
+        var key = IdempotencyKey(http, req.IdempotencyKey);
+        if (key == "!")
+        {
+            return ApiSupport.BadRequest("invalid_idempotency_key");
+        }
+        string[] permissions = spec.RenameFiles ? [Permissions.VmConfigCompute, Permissions.VmConfigStorage] : [Permissions.VmConfigCompute];
+        return await QueueAsync(http, jobs, new JobService.OperationJobSpec(JobService.ConfigJobType, JobService.RenameOperation, ScopeType.Vm, vm.Id, vm.Name,
+            vm.HostId, Permissions.VmConfigCompute, new JobService.OperationParameters(HvOperations.ToElement(spec), Permissions: permissions), 600,
+            $"Rename {vm.Name} to {spec.NewName}"), key, action, new { previousName = vm.Name, newName = spec.NewName, renameFiles = spec.RenameFiles });
     }
 
     // ------------------------------------------------------------------ checkpoints

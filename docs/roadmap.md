@@ -120,7 +120,7 @@ Agent protocol 9 (agent 0.7.0). Nothing that touches Hyper-V has run on a real h
   (ADR-017). Agent protocol 4 (agent 0.3.2).
 
 ## Milestone 2
-- Remaining VM configuration: boot order, TPM on existing VMs, controllers, disk detach/removal with ownership
+- Remaining VM configuration (boot order delivered in 0.9.7, ADR-052): TPM on existing VMs, controllers, disk detach/removal with ownership
   checks, online/offline matrix validated on hosts.
 - Checkpoint fallback policy reporting and merge monitoring.
 - Tags, filters, bulk operations, start/stop order with dependencies; native Hyper-V VM groups shown separately.

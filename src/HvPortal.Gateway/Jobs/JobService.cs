@@ -76,6 +76,9 @@ public sealed class JobService
     /// <summary>Storage of a cluster: owner of a cluster shared volume moved ("MoveCsv"), target = the new owner node (protocol 12).</summary>
     public const string ClusterStorageJobType = "cluster.storage";
 
+    /// <summary>vm.config operation: the VM renamed, with its disk files when asked (protocol 14).</summary>
+    public const string RenameOperation = "Rename";
+
     /// <summary>Typed Hyper-V operation executed by a job of the given type/operation (null for power/delete jobs).</summary>
     public static HvOperation? HvOperationFor(string type, string operation) => (type, operation) switch
     {
@@ -90,6 +93,7 @@ public sealed class JobService
         (RestoreJobType, "NewVm" or "Replace" or "Test") => HvOperation.RestoreBackup,
         (RestoreDiskJobType, "Disk") => HvOperation.RestoreBackupDisk,
         (ConfigJobType, "Update") => HvOperation.SetVmConfig,
+        (ConfigJobType, RenameOperation) => HvOperation.RenameVm,
         (CreateJobType, "New") => HvOperation.NewVm,
         (CreateJobType, "FromTemplate") => HvOperation.NewVm,
         (TemplateCaptureJobType, "Create") => HvOperation.NewTemplate,

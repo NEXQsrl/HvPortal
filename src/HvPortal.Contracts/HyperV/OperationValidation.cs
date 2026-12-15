@@ -103,6 +103,7 @@ public static partial class OperationValidation
         if (c.NewDisk?.Folder is { } folder && HostPaths.ValidateLocation(folder) is { } badFolder) return badFolder;
         if (c.ExpandDisk is { } ed && (string.IsNullOrWhiteSpace(ed.Path) || ed.Path.Length > 1024 || ed.NewSizeGb < 1 || ed.NewSizeGb > MaxDiskGb)) return "invalid_disk_size";
         if (c.IsoRoots.Count > 16 || c.IsoRoots.Any(r => r.Length > 260)) return "invalid_iso_roots";
+        if (c.BootOrder is not null && !IsValidBootOrder(c.BootOrder)) return "invalid_boot_order";
         return null;
     }
 
@@ -223,6 +224,8 @@ public static partial class OperationValidation
         if (c.DynamicMemoryEnabled is not null) list.Add("dynamicMemoryEnabled");
         if (c.SecureBootEnabled is not null || c.SecureBootTemplate is not null) list.Add("secureBoot");
         if (c.AutomaticStopAction is not null) list.Add("automaticStopAction");
+        // Protocol 14: the firmware (generation 2) and the BIOS (generation 1) are changed only while the VM is off.
+        if (c.BootOrder is not null) list.Add("bootOrder");
         if (generation == 1)
         {
             // Generation 1: network adapters and IDE disks cannot be hot-added.

@@ -1893,6 +1893,39 @@
         }
       }
     },
+    "/api/v1/vms/{id}/rename": {
+      "post": {
+        "tags": [
+          "Virtual machines"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameVmBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "OK"
+          }
+        }
+      }
+    },
     "/api/v1/vms/{id}/checkpoints": {
       "get": {
         "tags": [
@@ -6298,6 +6331,31 @@
           }
         }
       },
+      "RenameVmBody": {
+        "required": [
+          "newName",
+          "renameFiles",
+          "idempotencyKey"
+        ],
+        "type": "object",
+        "properties": {
+          "newName": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
+          "renameFiles": {
+            "type": "boolean"
+          },
+          "idempotencyKey": {
+            "type": [
+              "null",
+              "string"
+            ]
+          }
+        }
+      },
       "RepositoryBody": {
         "required": [
           "name",
@@ -6856,6 +6914,15 @@
                 "$ref": "#/components/schemas/ExpandDiskSpec"
               }
             ]
+          },
+          "bootOrder": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            }
           },
           "isoRoots": {
             "type": "array",

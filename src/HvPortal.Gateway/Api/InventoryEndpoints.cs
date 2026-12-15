@@ -390,6 +390,7 @@ public static class InventoryEndpoints
         var canConsole = await access.HasAsync(uid, Permissions.VmConsole, r, ct);
         var canConfigure = await access.HasAsync(uid, Permissions.VmConfigCompute, r, ct) || await access.HasAsync(uid, Permissions.VmConfigStorage, r, ct)
                            || await access.HasAsync(uid, Permissions.VmConfigNetwork, r, ct);
+        var canRename = await access.HasAsync(uid, Permissions.VmConfigCompute, r, ct);
         var canCheckpoint = await access.HasAsync(uid, Permissions.VmCheckpointCreate, r, ct);
         // Templates are a matter of the host: created by who manages them there (agent 0.6.0+).
         var canTemplate = await access.HasAsync(uid, Permissions.TemplatesManage, ResourceRef.Host(v.HostId), ct);
@@ -450,6 +451,8 @@ public static class InventoryEndpoints
             canForget = canDelete && v.IsMissing,
             canConsole = canConsole && !v.IsMissing,
             canConfigure = canConfigure && !v.IsMissing,
+            // Agent 0.9.7+ (protocol 14): the VM renamed, with its disk files when it is off.
+            canRename = canRename && connected && !v.IsMissing && HostCapabilities.AgentAtLeast(host?.AgentVersion, 0, 9, 7),
             canCheckpoint = canCheckpoint && !v.IsMissing,
             canTemplate = canTemplate && connected && !v.IsMissing && HostCapabilities.AgentAtLeast(host?.AgentVersion, 0, 6),
             canApplyCheckpoint = canApplyCheckpoint && !v.IsMissing,

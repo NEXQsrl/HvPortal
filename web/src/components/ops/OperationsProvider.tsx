@@ -1,4 +1,4 @@
-import { Archive, Boxes, Camera, FolderInput, Wrench, LayoutTemplate, MoveRight, FolderMinus, FolderPlus, Gauge, KeyRound, Monitor, Network, Pause, Pencil, Play, Plus, Power, PowerOff, RefreshCw, RotateCcw, Save, Settings2, ShieldOff, SquareArrowOutUpRight, Trash2, Undo2 } from 'lucide-react';
+import { Archive, Boxes, Camera, FolderInput, TextCursorInput, Wrench, LayoutTemplate, MoveRight, FolderMinus, FolderPlus, Gauge, KeyRound, Monitor, Network, Pause, Pencil, Play, Plus, Power, PowerOff, RefreshCw, RotateCcw, Save, Settings2, ShieldOff, SquareArrowOutUpRight, Trash2, Undo2 } from 'lucide-react';
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { del, patch, post, put } from '@/api/client';
@@ -21,7 +21,7 @@ import { AddHostDialog, EnrollmentDialog, RemoteHostDialog, RevokeHostDialog } f
 import { AddClusterNodeDialog, ClusterEnrollmentDialog, MaintenanceDialog } from './ClusterDialogs';
 import { LiveManagementEnrollment, NewManagementAgentDialog } from './ManagementAgents';
 import { CaptureTemplateDialog } from './TemplateDialogs';
-import { CreateCheckpointDialog, EditNotesDialog, PowerDialog } from './VmDialogs';
+import { CreateCheckpointDialog, EditNotesDialog, PowerDialog, RenameVmDialog } from './VmDialogs';
 import { DeleteVmDialog } from './DeleteVmDialog';
 import { MoveVmDialog } from './MoveVmDialog';
 import { BackupNowDialog } from '@/components/backup/BackupNowDialog';
@@ -34,6 +34,7 @@ type DialogState =
   | { kind: 'power'; vm: Vm; op: PowerOperation }
   | { kind: 'deleteVm'; vm: Vm }
   | { kind: 'editVm'; vm: Vm }
+  | { kind: 'renameVm'; vm: Vm }
   | { kind: 'addToGroup'; vms: Vm[] }
   | { kind: 'checkpoint'; vm: Vm }
   | { kind: 'createVm'; hostId?: string; groupId?: string; template?: VmTemplate }
@@ -78,6 +79,8 @@ interface Ops {
   onManagementAgentsChanged: (listener: () => void) => () => void;
   openNewGroup: (parentId: string | null) => void;
   openPower: (vm: Vm, op: PowerOperation) => void;
+  /** "Rename…" of a VM (also offered next to its name in the Settings tab). */
+  openRename: (vm: Vm) => void;
   openConsole: (vm: Vm, popout?: boolean) => void;
   /** Drag and drop: add VMs to a group, optionally removing them from the group they were dragged from. */
   placeVms: (vmIds: string[], groupId: string, fromGroupId?: string) => Promise<void>;
@@ -152,7 +155,8 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
     }
     powerActions(vm).forEach((a, i) => list.push({ ...a, separatorBefore: i === 0 }));
     if (vm.canConfigure) list.push({ key: 'settings', label: t('vm.editSettings'), icon: Settings2, separatorBefore: true, onSelect: () => navigate(`/vms/${vm.id}?tab=settings`) });
-    if (vm.canCheckpoint) list.push({ key: 'checkpoint', label: t('vm.createCheckpoint'), icon: Camera, separatorBefore: !vm.canConfigure, onSelect: () => setDialog({ kind: 'checkpoint', vm }) });
+    if (vm.canRename) list.push({ key: 'rename', label: t('ren.action'), icon: TextCursorInput, separatorBefore: !vm.canConfigure, onSelect: () => setDialog({ kind: 'renameVm', vm }) });
+    if (vm.canCheckpoint) list.push({ key: 'checkpoint', label: t('vm.createCheckpoint'), icon: Camera, separatorBefore: !vm.canConfigure && !vm.canRename, onSelect: () => setDialog({ kind: 'checkpoint', vm }) });
     if (vm.canAnnotate) list.push({ key: 'notes', label: t('menu.editNotes'), icon: Pencil, onSelect: () => setDialog({ kind: 'editVm', vm }) });
     if (vm.canTemplate) list.push({ key: 'template', label: t('tpl.capture'), icon: LayoutTemplate, onSelect: () => setDialog({ kind: 'captureTemplate', vm }) });
     if (vm.canMigrate) list.push({ key: 'move', label: t('move.action'), icon: MoveRight, onSelect: () => setDialog({ kind: 'moveVm', vm }) });
@@ -270,6 +274,7 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
     openMaintenance: (host, action) => setDialog({ kind: 'maintenance', host, action }),
     openRemoveClusterNode: (clusterId, host) => setDialog({ kind: 'removeClusterNode', clusterId, host }),
     openPower: (vm, op) => setDialog({ kind: 'power', vm, op }),
+    openRename: (vm) => setDialog({ kind: 'renameVm', vm }),
   }), [vmActions, powerActions, hostActions, clusterActions, groupActions, queued, placeVms, moveGroup, openConsole, onManagementAgentsChanged]);
 
   const d = dialog;
@@ -279,6 +284,7 @@ export function OperationsProvider({ children }: { children: ReactNode }) {
       {d?.kind === 'power' && <PowerDialog vm={d.vm} op={d.op} onQueued={queued} onClose={close} />}
       {d?.kind === 'checkpoint' && <CreateCheckpointDialog vm={d.vm} onQueued={queued} onClose={close} />}
       {d?.kind === 'editVm' && <EditNotesDialog vm={d.vm} onQueued={queued} onClose={close} />}
+      {d?.kind === 'renameVm' && <RenameVmDialog vm={d.vm} onQueued={queued} onClose={close} />}
       {d?.kind === 'deleteVm' && <DeleteVmDialog vm={d.vm} onQueued={queued} onClose={close} />}
       {d?.kind === 'addToGroup' && (
         <AddToGroupDialog vmIds={d.vms.map((v) => v.id)} title={`${t('vm.addToGroup')} ${d.vms.map((v) => v.name).join(', ')}`} onClose={close}

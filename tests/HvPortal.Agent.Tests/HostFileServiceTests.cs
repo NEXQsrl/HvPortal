@@ -298,7 +298,7 @@ public sealed class HostFileServiceTests : IDisposable
     public void Rename_and_delete_need_protocol_13_and_are_validated_before_the_file_system_is_touched()
     {
         AgentCommand Op(HvOperation op) => new() { CommandId = Guid.NewGuid(), Kind = AgentCommandKind.HyperVOperation, Operation = op };
-        Assert.Equal(13, AgentProtocol.Version);
+        Assert.Equal(14, AgentProtocol.Version);
         Assert.Equal("0.9.4", AgentProtocol.MinimumAgentFor(13));
         Assert.Equal("0.9.1", AgentProtocol.MinimumAgentFor(12));
         Assert.Equal(13, AgentProtocol.RequiredVersion(Op(HvOperation.RenamePath)));

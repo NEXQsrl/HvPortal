@@ -19,6 +19,11 @@ export interface GroupsResponse { canManage: boolean; groups: Group[] }
 
 export interface VmConfigAdapter { id: string; name: string; switchName: string | null; macAddress?: string | null; dynamicMac?: boolean; vlanId: number; vlanMode?: string }
 export interface VmConfigDrive { controllerType: string; controllerNumber: number; controllerLocation: number; path: string | null }
+/**
+ * One entry of the boot order (agent 0.9.7+). type: HardDisk | Dvd | Network | File | Other (generation 2), CD | IDE |
+ * LegacyNetworkAdapter | Floppy (generation 1). device: "SCSI 0:1" or the adapter name; path: disk/ISO file or the switch.
+ */
+export interface VmBootEntry { key: string; type: string; description: string | null; device: string | null; path: string | null }
 
 export interface VmConfig {
   name: string;
@@ -47,6 +52,8 @@ export interface VmConfig {
   dvdDrives: VmConfigDrive[];
   networkAdapters: VmConfigAdapter[];
   hardDisks: VmConfigDrive[];
+  /** Boot entries in firmware order; null/absent = not read (agent before 0.9.7, or the host could not tell). */
+  bootOrder?: VmBootEntry[] | null;
 }
 
 export interface ConfigOptions { startActions: string[]; stopActions: string[]; checkpointTypes: string[]; secureBootTemplates: string[] }
@@ -61,6 +68,8 @@ export interface ConfigResponse {
   networks?: PortalNetworkRef[];
   /** The agent can set the VLAN of an added adapter (protocol 9). */
   vlanOnAdd?: boolean;
+  /** The agent reads and changes the boot order (protocol 14, agent 0.9.7+). */
+  bootOrder?: boolean;
   isoLibrary: string[];
   options: ConfigOptions;
 }
@@ -95,6 +104,8 @@ export interface ConfigChange {
   addNetworkAdapterNetworkId?: string;
   newDisk?: { sizeGb: number; fixed: boolean };
   expandDisk?: { path: string; newSizeGb: number };
+  /** Keys of VmConfig.bootOrder, all of them, in the new order (VM off). */
+  bootOrder?: string[];
 }
 
 export interface CheckpointInfo { id: string; name: string; parentId: string | null; createdUtc: string; type: string | null; isCurrent: boolean }

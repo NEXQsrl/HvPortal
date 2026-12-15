@@ -257,7 +257,7 @@ function SettingsGuide() {
         <div className="grid gap-4 md:grid-cols-2">
           <div className="space-y-2 rounded-lg border p-3">
             <StatusBadge tone="warn">{t('topic.settings.offOnly')}</StatusBadge>
-            <Bullets items={[t('topic.settings.o1'), t('topic.settings.o2'), t('topic.settings.o3'), t('topic.settings.o4'), t('topic.settings.o5'), t('topic.settings.o6'), t('topic.settings.o7')]} />
+            <Bullets items={[t('topic.settings.o1'), t('topic.settings.o2'), t('topic.settings.o3'), t('topic.settings.o4'), t('topic.settings.o5'), t('topic.settings.o6'), t('topic.settings.o7'), t('topic.settings.o8'), t('topic.settings.o9')]} />
           </div>
           <div className="space-y-2 rounded-lg border p-3">
             <StatusBadge tone="ok">{t('topic.settings.liveOk')}</StatusBadge>
@@ -267,7 +267,7 @@ function SettingsGuide() {
       </Block>
       <Block title={t('topic.h.notes')}>
         <Bullets items={[
-          t('topic.settings.n.memory'), t('topic.settings.n.disk'), t('topic.settings.n.iso'), t('cfg.tpmReadOnly'), t('cfg.gen1NoFirmware'),
+          t('topic.settings.n.rename'), t('topic.settings.n.memory'), t('topic.settings.n.disk'), t('topic.settings.n.iso'), t('cfg.tpmReadOnly'), t('cfg.gen1NoFirmware'),
           t('wiz.genFixed'), t('topic.settings.n.group'),
         ]} />
       </Block>

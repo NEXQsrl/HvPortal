@@ -1,7 +1,7 @@
-import { Cpu, Disc3, HardDrive, MemoryStick, Network, Plus, Save, Settings2, ShieldCheck, StickyNote, Undo2, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Cpu, Disc3, FileText, HardDrive, ListOrdered, MemoryStick, Network, Plus, Save, Settings2, ShieldCheck, StickyNote, TextCursorInput, Undo2, X } from 'lucide-react';
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { api, get } from '@/api/client';
-import type { Accepted, ConfigChange, ConfigResponse, PortalNetworkRef, VmConfig } from '@/api/ops-types';
+import type { Accepted, ConfigChange, ConfigResponse, PortalNetworkRef, VmBootEntry, VmConfig } from '@/api/ops-types';
 import { realtime } from '@/api/realtime';
 import type { Vm, VmDetails } from '@/api/types';
 import { ErrorAlert, Loading, Notice, StatusBadge } from '@/components/common';
@@ -31,6 +31,8 @@ interface Draft {
   addAdapter: boolean; addAdapterSwitch: string; addAdapterNetworkId: string;
   newDisk: boolean; newDiskGb: number; newDiskFixed: boolean;
   expandPath: string; expandGb: number;
+  /** Keys of the boot entries, in the wanted order. */
+  boot: string[];
 }
 
 const MB = 1048576;
@@ -57,6 +59,7 @@ function fromConfig(c: VmConfig, networks: PortalNetworkRef[] = []): Draft {
     addAdapter: false, addAdapterSwitch: '', addAdapterNetworkId: '',
     newDisk: false, newDiskGb: 40, newDiskFixed: false,
     expandPath: '', expandGb: 0,
+    boot: (c.bootOrder ?? []).map((b) => b.key),
   };
 }
 
@@ -99,7 +102,23 @@ function diff(c: VmConfig, d: Draft): ConfigChange {
   else if (d.addAdapter) ch.addNetworkAdapterSwitch = d.addAdapterSwitch;
   if (d.newDisk) ch.newDisk = { sizeGb: d.newDiskGb, fixed: d.newDiskFixed };
   if (d.expandPath && d.expandGb > 0) ch.expandDisk = { path: d.expandPath, newSizeGb: d.expandGb };
+  if (d.boot.length > 0 && d.boot.join('\n') !== o.boot.join('\n')) ch.bootOrder = d.boot;
   return ch;
+}
+
+const BOOT_TYPES = ['HardDisk', 'Dvd', 'Network', 'File', 'CD', 'IDE', 'LegacyNetworkAdapter', 'Floppy'];
+
+/** Text and icon of a boot entry; a type this version does not know is shown as "other device". */
+function bootLabel(b: VmBootEntry | undefined, t: (k: TKey) => string): { icon: ReactNode; title: string; detail: string } {
+  const type = b && BOOT_TYPES.includes(b.type) ? b.type : 'Other';
+  const icon = type === 'HardDisk' || type === 'IDE' ? <HardDrive className="size-4" />
+    : type === 'Dvd' || type === 'CD' ? <Disc3 className="size-4" />
+      : type === 'Network' || type === 'LegacyNetworkAdapter' ? <Network className="size-4" />
+        : type === 'Floppy' ? <Save className="size-4" /> : <FileText className="size-4" />;
+  // A boot loader an operating system registered is known by its own name ("Windows Boot Manager").
+  const title = type === 'File' && b?.description ? `${b.description} (${t('boot.type.File')})` : t(('boot.type.' + type) as TKey);
+  const detail = [b?.device, b?.path].filter((x) => !!x).join(' · ');
+  return { icon, title, detail };
 }
 
 function Block({ icon, title, badge, children, disabled }: { icon: ReactNode; title: string; badge?: ReactNode; children: ReactNode; disabled?: boolean }) {
@@ -118,7 +137,8 @@ const num = (v: string) => (v === '' ? 0 : Number(v));
 export function VmSettings({ vm }: { vm: Vm }) {
   const { t } = useI18n();
   const ops = useOps();
-  const cfg = useLoad(() => get<ConfigResponse>(`/api/v1/vms/${vm.id}/config`), [vm.id]);
+  // Read again when the VM is renamed ("Rename…"): its name and the paths of its disk files change.
+  const cfg = useLoad(() => get<ConfigResponse>(`/api/v1/vms/${vm.id}/config`), [vm.id, vm.name]);
   // Current virtual disk capacities (same live/cached source as the Hardware tab), used to validate expansions.
   const details = useLoad(() => get<DetailsResponse>(`/api/v1/vms/${vm.id}/details`), [vm.id]);
   const host = useInventory().hostById.get(vm.hostId);
@@ -149,6 +169,16 @@ export function VmSettings({ vm }: { vm: Vm }) {
   const vlanInvalid = Object.values(draft.adapters).some((a) => !Number.isInteger(a.vlanId) || a.vlanId < 0 || a.vlanId > 4094);
   const off = vm.powerState === 'Off';
   const set = (p: Partial<Draft>) => setDraft({ ...draft, ...p });
+  // Agent 0.9.7+: the name is changed with "Rename…" (which can rename the disk files too) and the boot order is read.
+  const agent097 = cfg.data.bootOrder === true;
+  const bootByKey = new Map((c.bootOrder ?? []).map((b) => [b.key, b]));
+  const moveBoot = (i: number, by: -1 | 1) => {
+    const j = i + by;
+    if (j < 0 || j >= draft.boot.length) return;
+    const next = [...draft.boot];
+    [next[i], next[j]] = [next[j]!, next[i]!];
+    set({ boot: next });
+  };
   const offBadge = !off && <StatusBadge tone="warn">{t('cfg.requiresOff')}</StatusBadge>;
   const nameInvalid = draft.name.trim() !== c.name && !VM_NAME.test(draft.name.trim());
   const memInvalid = [draft.startupMb, ...(draft.dynamic ? [draft.minMb, draft.maxMb] : [])].some((m) => m < 32 || m % 2 !== 0)
@@ -165,6 +195,7 @@ export function VmSettings({ vm }: { vm: Vm }) {
   // Changes left in the draft that the VM can no longer accept (e.g. edited while off, then the VM was started).
   const offOnlyPending = !off && (change.processorCount !== undefined || change.dynamicMemoryEnabled !== undefined
     || change.secureBootEnabled !== undefined || change.secureBootTemplate !== undefined || change.automaticStopAction !== undefined
+    || change.bootOrder !== undefined
     || (startupLocked && change.memoryStartupMb !== undefined) || (hotAddLocked && (draft.addAdapter || draft.newDisk))
     || (dvdLocked && change.dvdIsoPath !== undefined) || (!!change.expandDisk && !!expandDrive && expandLocked(expandDrive)));
   // Expansion: the agent re-checks against Get-VHD; here the user gets immediate feedback.
@@ -198,7 +229,12 @@ export function VmSettings({ vm }: { vm: Vm }) {
         {!off && <Notice kind="warn">{t('cfg.requiresOffHelp')}</Notice>}
         <Block icon={<Settings2 className="size-4" />} title={t('cfg.general')} disabled={!can.compute}>
           <Field label={t('cfg.name')} htmlFor="cfg-name" error={nameInvalid ? t('wiz.nameInvalid') : undefined}>
-            <Input id="cfg-name" value={draft.name} maxLength={100} onChange={(e) => set({ name: e.target.value })} />
+            {agent097 ? (
+              <div className="flex gap-2">
+                <Input id="cfg-name" value={vm.name} readOnly disabled className="min-w-0 flex-1" />
+                {vm.canRename && <Button type="button" variant="outline" size="sm" className="h-8 shrink-0" onClick={() => ops.openRename(vm)}><TextCursorInput />{t('ren.action')}</Button>}
+              </div>
+            ) : <Input id="cfg-name" value={draft.name} maxLength={100} onChange={(e) => set({ name: e.target.value })} />}
           </Field>
           <Field label={t('cfg.checkpointType')} htmlFor="cfg-cp">
             <NativeSelect id="cfg-cp" value={draft.checkpointType} onChange={(e) => set({ checkpointType: e.target.value })}>
@@ -279,6 +315,35 @@ export function VmSettings({ vm }: { vm: Vm }) {
               <Field label={t('cfg.tpm')} hint={t('cfg.tpmReadOnly')}>
                 <div className="flex h-8 items-center"><StatusBadge tone={c.tpmEnabled ? 'ok' : 'muted'}>{c.tpmEnabled ? t('common.yes') : t('common.no')}</StatusBadge></div>
               </Field>
+            </>
+          )}
+        </Block>
+
+        <Block icon={<ListOrdered className="size-4" />} title={t('boot.title')} disabled={!can.compute} badge={draft.boot.length > 1 ? offBadge : undefined}>
+          {draft.boot.length === 0 ? (
+            <p className="text-sm text-muted-foreground sm:col-span-2 xl:col-span-3">{t(agent097 ? 'boot.unavailable' : 'boot.agentOld')}</p>
+          ) : (
+            <>
+              <ol className="space-y-1 sm:col-span-2 xl:col-span-3">
+                {draft.boot.map((key, i) => {
+                  const b = bootLabel(bootByKey.get(key), t);
+                  return (
+                    <li key={key} className="flex items-center gap-2 rounded-md border px-2 py-1.5 text-sm">
+                      <span className="w-5 shrink-0 text-right text-xs tabular text-muted-foreground">{i + 1}</span>
+                      <span className="shrink-0 text-muted-foreground">{b.icon}</span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-medium">{b.title}</span>
+                        {b.detail && <span className="block truncate font-mono text-xs text-muted-foreground" title={b.detail}>{b.detail}</span>}
+                      </span>
+                      <Button type="button" variant="ghost" size="icon" className="size-7" disabled={!off || i === 0} onClick={() => moveBoot(i, -1)}
+                        aria-label={`${t('boot.up')}: ${b.title}`} title={t('boot.up')}><ArrowUp /></Button>
+                      <Button type="button" variant="ghost" size="icon" className="size-7" disabled={!off || i === draft.boot.length - 1} onClick={() => moveBoot(i, 1)}
+                        aria-label={`${t('boot.down')}: ${b.title}`} title={t('boot.down')}><ArrowDown /></Button>
+                    </li>
+                  );
+                })}
+              </ol>
+              <p className="text-xs text-muted-foreground sm:col-span-2 xl:col-span-3">{t(c.generation === 2 ? 'boot.help2' : 'boot.help1')}</p>
             </>
           )}
         </Block>

@@ -28,8 +28,10 @@ public static class AgentProtocol
     ///     NewVm.HighlyAvailable) and VM folders on cluster shared volumes.
     /// 12 = v0.9.1: owner of a cluster shared volume moved to another node (MoveClusterSharedVolume).
     /// 13 = v0.9.4: rename and delete in the file explorer (RenamePath, DeletePath).
+    /// 14 = v0.9.7: boot order of a VM (VmConfig.BootOrder, VmConfigChange.BootOrder), rename of a VM with its disk
+    ///     files (RenameVm).
     /// </summary>
-    public const int Version = 13;
+    public const int Version = 14;
 
     /// <summary>Agent port: the agent package, for agents updating themselves (mutual TLS, same checks as the channel).</summary>
     public const string PackagePath = "/agent/v1/package";
@@ -37,7 +39,8 @@ public static class AgentProtocol
     /// <summary>Agent version shipped with each protocol (messages for agents that are too old).</summary>
     public static string MinimumAgentFor(int protocol) => protocol switch
     {
-        >= 13 => "0.9.4",
+        >= 14 => "0.9.7",
+        13 => "0.9.4",
         12 => "0.9.1",
         11 => "0.9.0",
         10 => "0.8.0",
@@ -65,6 +68,16 @@ public static class AgentProtocol
         if (command.Kind is AgentCommandKind.DeleteVm && command.DeleteDisks == true)
         {
             return 9;
+        }
+        if (command.Operation is >= HvOperation.RenameVm)
+        {
+            return 14;
+        }
+        // An older agent would ignore the boot order and report a change it did not make.
+        if (command.Operation is HvOperation.SetVmConfig && command.OperationArgs is { ValueKind: JsonValueKind.Object } bootArgs
+            && bootArgs.TryGetProperty("bootOrder", out var boot) && boot.ValueKind == JsonValueKind.Array)
+        {
+            return 14;
         }
         if (command.Operation is >= HvOperation.RenamePath)
         {

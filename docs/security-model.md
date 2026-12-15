@@ -130,6 +130,15 @@ Domain Admin is never required. Workgroup hosts are supported (no Kerberos/WinRM
   storage folders, no link on the way or below a renamed folder, no hidden or system entry, no Hyper-V file inside a
   renamed folder. Delete is never recursive and needs the name of the entry repeated in the request. Every success,
   failure and refusal is audited.
+- **Boot order and rename of a VM** (ADR-052, 0.9.7): no new permission. The boot order needs `vm.config.compute`; the
+  request carries only the keys the gateway returned, and the agent accepts them only as a reordering of the entries
+  Hyper-V lists at that moment — no device name or path from the client reaches Hyper-V. A rename needs
+  `vm.config.compute`, and `vm.config.storage` too when the disk files are renamed. The files are never named by the
+  client: the agent takes them from the disks attached to the VM, renames them only in their own folder, only inside
+  the allowed storage folders of the host, never through a link, never over an existing file, and never a file another
+  VM uses. The new file name is derived from the validated VM name (letters, digits, `_`, `.`, `-`; anything else
+  becomes `_`). Request, refusals and outcome are audited (`vm.rename.request`, `vm.config.rename`); the job is
+  re-authorized and re-validated when it runs.
 - **Storage jobs and cluster problems** (ADR-043): read-only. The problems of a cluster reach the dashboard only of who
   holds `inventory.read` on the cluster; others get neither its status nor its problems.
 - **Update waiting page** (ADR-044): reads the version from the anonymous `/auth/state` (already public on the sign-in
