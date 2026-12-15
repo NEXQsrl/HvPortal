@@ -1,5 +1,25 @@
 # Testing
 
+## v0.9.7 — boot order in the VM settings, rename of a VM with its disk files (2026-12-15, development machine)
+
+Agent protocol 14 (ADR-052). This machine has no Hyper-V rights: **nothing here was run against Hyper-V**. What the
+operations script does was run for real in Windows PowerShell 5.1, on real files, with stand-ins for the Hyper-V
+cmdlets; what Hyper-V itself answers is in the real-host plan (V97-V101).
+
+| Suite | Count | Result |
+|---|---|---|
+| `tests/HvPortal.Agent.Tests` | 199 | pass — adds 22. `Protocol14Tests` (5): protocol 14, `RenameVm` and a `SetVmConfig` with `bootOrder` need it, `RenameVm` is a change; names and boot keys refused by the validation, a long refused input in well under a second; the rules the script must keep (checks before any change, exact permutation, the objects of Hyper-V passed back). `OpsScriptRunTests` (17, the real `HvPortal.Ops.ps1`): rename with files renames only the disks that carry the name (as it is or in the portal's file form), in their folder, and attaches each where it was; name only on a running VM; a refused attach half way puts files and name back; nothing touched when the name exists, the VM is not off, has checkpoints, is clustered or replicated, or the new file exists; disks outside the allowed folders, missing, or parents of differencing disks keep their name with the reason; boot order read with one key per entry (two alike get `#2`) and reordered with the objects returned; an order with a missing, repeated or unknown key changes nothing; Generation 1 order |
+| `tests/HvPortal.Gateway.Tests` | 263 | pass (8 min) — adds 4 (`RenameAndBootOrderTests`, test double): rename needs `vm.config.compute` and, with files, `vm.config.storage` (refusals audited); refused for an invalid or equal name, a name of another VM of the host, a VM that is not off / has checkpoints / is clustered when files are asked, an agent before 0.9.7; the job renames the VM in the records and its message lists renamed and kept files; the job is authorized again when it runs and never sent to an older agent; boot order read with the settings, changed with `vm.config.compute` on a VM that is off, refused when running, with invalid keys or an older agent, and a stale order fails without changing anything |
+| `web`: `npx tsc -b --noEmit`, `npx vitest run` | 16 | pass (IT and EN dictionaries have the same keys) |
+| `HvPortal.Ops.ps1` in the PowerShell 5.1 and 7 parsers | 2 | no errors |
+
+`docs/openapi/v1.json` regenerated (adds `POST /vms/{id}/rename`). **Not run**: the smoke test and the browser e2e (a
+real agent on this machine reports no VM, so neither the *Boot order* block nor the *Rename* dialog can be opened
+there: the pages are type-checked and built, **not seen in a browser with a VM**). **Not verified**: everything
+Hyper-V does — the entries `Get-VMFirmware` returns for real VMs and their type names, `Set-VMFirmware -BootOrder` and
+`Set-VMBios -StartupOrder` with the reordered objects, `Set-VMHardDiskDrive -Path` after the rename of a file and the
+start of the VM afterwards, NTFS rights of the agent account on the disk folders.
+
 ## v0.9.6 — installers where Windows tools cannot be started by a script (2026-11-27, development machine)
 
 Reported from a real host with 0.9.5: the agent setup stopped at `Program 'sc.exe' failed to run: Access is denied`,
